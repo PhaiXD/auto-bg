@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>auto-bg · AI Background Studio</title>
+    <meta name="description" content="Remove backgrounds and generate AI backgrounds instantly with the Photoroom API.">
+
+    <!-- Tailwind CSS (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Google Fonts — Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Emoji Favicon -->
+    <link rel="icon"
+        href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎨</text></svg>">
+
+    <!-- Tailwind Config -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+
+    <!-- Custom Styles -->
+    <style>
+        /* ── Animations ── */
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(8px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes fadeOut {
+            from {
+                opacity: 1;
+                transform: translateY(0);
+            }
+
+            to {
+                opacity: 0;
+                transform: translateY(-8px);
+            }
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        @keyframes slideUp {
+            from {
+                opacity: 0;
+                transform: translateY(20px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .anim-fade-in {
+            animation: fadeIn 0.35s ease-out both;
+        }
+
+        .anim-fade-out {
+            animation: fadeOut 0.25s ease-in both;
+        }
+
+        .anim-slide-up {
+            animation: slideUp 0.4s ease-out both;
+        }
+
+        .anim-spin {
+            animation: spin 0.8s linear infinite;
+        }
+
+        /* ── Checkerboard (transparent-image preview) ── */
+        .checkerboard {
+            background-image:
+                linear-gradient(45deg, #e5e7eb 25%, transparent 25%),
+                linear-gradient(-45deg, #e5e7eb 25%, transparent 25%),
+                linear-gradient(45deg, transparent 75%, #e5e7eb 75%),
+                linear-gradient(-45deg, transparent 75%, #e5e7eb 75%);
+            background-size: 16px 16px;
+            background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+        }
+
+        /* ── Drop-zone active highlight ── */
+        .dropzone-active {
+            border-color: #3b82f6 !important;
+            background-color: #eff6ff !important;
+        }
+
+        /* ── Thumbnail selected ring ── */
+        .thumb-selected {
+            ring: 2px;
+            outline: 2px solid #3b82f6;
+            outline-offset: 2px;
+        }
+
+        /* ── Progress bar fill ── */
+        .progress-fill {
+            transition: width 0.4s ease-out;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-50 font-sans min-h-screen text-gray-900 antialiased">
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  HEADER                                 -->
+    <!-- ═══════════════════════════════════════ -->
+    <header class="bg-white border-b border-gray-200 sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-14">
+                <!-- Logo -->
+                <div class="flex items-center gap-2 select-none">
+                    <span class="text-xl">🎨</span>
+                    <span class="font-bold text-lg text-gray-900 tracking-tight">auto-bg</span>
+                </div>
+
+                <!-- Navigation Tabs -->
+                <nav class="flex items-center bg-gray-100 rounded-lg p-0.5 gap-0.5">
+                    <button id="nav-dicut" data-view="dicut"
+                        class="nav-btn px-4 py-1.5 rounded-md text-sm font-medium transition-all duration-200 bg-white text-gray-900 shadow-sm">
+                        ✂️ Dicut
+                    </button>
+                    <button id="nav-addbg" data-view="addbg"
+                        class="nav-btn px-4 py-1.5 rounded-md text-sm font-medium transition-all duration-200 text-gray-500 hover:text-gray-700">
+                        🖼️ Add BG
+                    </button>
+                </nav>
+
+                <!-- Actions -->
+                <div class="flex items-center gap-1">
+                    <!-- Settings Button -->
+                    <button id="btn-settings"
+                        class="w-9 h-9 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 flex items-center justify-center transition-colors"
+                        title="Settings">
+                        ⚙️
+                    </button>
+
+                    <!-- Help Button + Popover -->
+                    <div class="relative">
+                        <button id="btn-help"
+                            class="w-9 h-9 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 flex items-center justify-center transition-colors font-semibold text-sm"
+                            title="Help">
+                            ?
+                        </button>
+                        <div id="help-popover"
+                            class="hidden absolute right-0 top-full mt-2 w-72 bg-white rounded-xl shadow-xl border border-gray-200 p-5 z-50 anim-fade-in">
+                            <h3 class="font-semibold text-gray-900 text-sm mb-3">Getting Started</h3>
+                            <ol class="text-sm text-gray-600 space-y-2 list-decimal list-inside">
+                                <li>Click <strong>⚙️ Settings</strong> to enter your Photoroom API Key</li>
+                                <li>Use <strong>Dicut</strong> to remove backgrounds from images</li>
+                                <li>Use <strong>Add BG</strong> to generate AI-powered backgrounds</li>
+                            </ol>
+                            <div class="mt-3 pt-3 border-t border-gray-100">
+                                <a href="https://www.photoroom.com/api" target="_blank" rel="noopener"
+                                    class="text-xs text-blue-600 hover:text-blue-700 font-medium">
+                                    Get your API key at photoroom.com/api →
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  API KEY BANNER (shown when no key)     -->
+    <!-- ═══════════════════════════════════════ -->
+    <div id="api-banner" class="hidden">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+            <div
+                class="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded-xl text-sm text-center flex items-center justify-center gap-2">
+                <span>🔑</span>
+                <span>No API key configured.</span>
+                <button onclick="window.__app.openSettings()"
+                    class="underline font-semibold hover:text-amber-900 transition-colors">
+                    Set up now
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  MAIN CONTENT                           -->
+    <!-- ═══════════════════════════════════════ -->
+    <main class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+        <!-- ─── DICUT SECTION ─────────────────── -->
+        <section id="view-dicut">
+            <!-- Drop Zone -->
+            <div id="dropzone" class="border-2 border-dashed border-gray-300 rounded-2xl bg-white p-10 sm:p-14 text-center cursor-pointer
+                       hover:border-blue-400 hover:bg-blue-50/30 transition-all duration-200 group">
+                <input type="file" id="file-input" class="hidden" multiple
+                    accept="image/png,image/jpeg,image/jpg,image/webp">
+                <!-- Upload Icon -->
+                <svg class="mx-auto h-10 w-10 text-gray-400 group-hover:text-blue-500 transition-colors mb-4"
+                    fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+                </svg>
+                <p class="text-gray-600 font-medium">Drag &amp; drop images here</p>
+                <p class="text-sm text-gray-400 mt-1">or <span class="text-blue-600 font-medium">click to browse</span>
+                </p>
+                <p class="text-xs text-gray-400 mt-3">Supports PNG, JPG, WEBP · Multiple files allowed</p>
+            </div>
+
+            <!-- Process Controls (hidden until files are queued) -->
+            <div id="dicut-controls" class="hidden mt-6 flex items-center justify-between flex-wrap gap-3">
+                <p id="dicut-file-count" class="text-sm text-gray-500"></p>
+                <div class="flex items-center gap-3 flex-wrap">
+                    <button id="btn-clear-all"
+                        class="px-4 py-2 text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors">
+                        Clear All
+                    </button>
+                    <button id="btn-process-all"
+                        class="px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed">
+                        <span id="process-btn-text">⚡ Process All</span>
+                    </button>
+                    <!-- Send All to Add BG — only visible when there are completed results -->
+                    <button id="btn-send-all-addbg"
+                        class="hidden px-5 py-2.5 text-sm font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors flex items-center gap-2">
+                        🪄 Send All to Add BG
+                    </button>
+                </div>
+            </div>
+
+            <!-- Results Grid -->
+            <div id="dicut-results" class="mt-6 space-y-4"></div>
+        </section>
+
+
+        <!-- ─── ADD BG SECTION ────────────────── -->
+        <section id="view-addbg" class="hidden">
+
+            <!-- Image Gallery (dynamically rendered by JS) -->
+            <div id="addbg-gallery-area"></div>
+
+            <!-- Prompt Area -->
+            <div class="mt-6">
+                <div class="flex items-center justify-between mb-2">
+                    <label for="prompt-textarea" class="block text-sm font-medium text-gray-700">
+                        ✨ Background Prompt
+                    </label>
+                    <button id="btn-reset-prompt"
+                        class="text-xs font-medium text-blue-600 hover:text-blue-700 transition-colors">
+                        ↺ Reset to Default
+                    </button>
+                </div>
+                <textarea id="prompt-textarea" rows="3"
+                    class="w-full border border-gray-300 rounded-xl px-4 py-3 text-gray-900 placeholder-gray-400
+                           focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow text-sm resize-y leading-relaxed"
+                    placeholder="Describe the background you want…"></textarea>
+            </div>
+
+            <!-- Generate All Button -->
+            <button id="btn-generate-all" class="mt-4 w-full sm:w-auto px-8 py-3 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700
+                       rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2
+                       disabled:opacity-50 disabled:cursor-not-allowed">
+                <span id="generate-all-btn-text">🚀 Generate All</span>
+            </button>
+
+            <!-- Batch Progress (hidden by default) -->
+            <div id="batch-progress" class="hidden mt-4">
+                <div class="flex items-center justify-between text-sm text-gray-600 mb-1.5">
+                    <span id="batch-progress-label">Generating…</span>
+                    <span id="batch-progress-count"></span>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
+                    <div id="batch-progress-bar" class="bg-blue-600 h-2 rounded-full progress-fill" style="width: 0%">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Area (dynamically rendered by JS) -->
+            <div id="addbg-results-area" class="mt-8"></div>
+        </section>
+
+    </main>
+
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  SETTINGS MODAL                         -->
+    <!-- ═══════════════════════════════════════ -->
+    <div id="settings-modal"
+        class="hidden fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+        <!-- Modal Card -->
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md anim-slide-up">
+            <!-- Header -->
+            <div class="flex items-center justify-between px-6 pt-6 pb-2">
+                <h2 class="text-lg font-semibold text-gray-900">⚙️ Settings</h2>
+                <button id="btn-close-settings"
+                    class="w-8 h-8 rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 flex items-center justify-center transition-colors text-lg">
+                    ✕
+                </button>
+            </div>
+            <!-- Body -->
+            <div class="px-6 pb-6 pt-2">
+                <label for="api-key-input" class="block text-sm font-medium text-gray-700 mb-1.5">
+                    Photoroom API Key
+                </label>
+                <input type="password" id="api-key-input" class="w-full border border-gray-300 rounded-xl px-4 py-3 text-sm text-gray-900 placeholder-gray-400
+                           focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-shadow"
+                    placeholder="pr_sandbox_xxxxxxxx…">
+                <p class="text-xs text-gray-400 mt-2">
+                    Stored in your browser's <code class="text-gray-500">localStorage</code>. Never sent to our server.
+                </p>
+                <button id="btn-save-key"
+                    class="mt-5 w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-semibold text-sm transition-colors shadow-sm">
+                    Save Key
+                </button>
+                <!-- Danger zone: Clear key -->
+                <button id="btn-clear-key"
+                    class="mt-2 w-full text-sm text-gray-500 hover:text-red-600 py-2 rounded-lg transition-colors">
+                    Clear saved key
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  TOAST CONTAINER                        -->
+    <!-- ═══════════════════════════════════════ -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2.5"></div>
+
+
+    <!-- ═══════════════════════════════════════ -->
+    <!--  APP SCRIPT                             -->
+    <!-- ═══════════════════════════════════════ -->
+    <script src="app.js"></script>
+</body>
+
+</html>

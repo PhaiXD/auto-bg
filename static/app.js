@@ -7,7 +7,7 @@
  *   - State object holds all app data
  *   - render*() functions declaratively update the DOM from state
  *   - Event delegation on dynamic containers
- *   - localStorage for API key persistence
+ *   - localStorage for Local Model config persistence
  *   - processedImages[] array for bulk cross-tab flow
  */
 
@@ -62,21 +62,27 @@
 
 
     // ═══════════════════════════════════════════
-    //  API Key — localStorage
+    //  Local Settings — localStorage
     // ═══════════════════════════════════════════
 
-    const STORAGE_KEY = "autobg_api_key";
+    const STORAGE_STEPS_KEY = "autobg_steps";
+    const STORAGE_GUIDANCE_KEY = "autobg_guidance";
 
-    function getApiKey() {
-        return localStorage.getItem(STORAGE_KEY) || "";
+    function getLocalSettings() {
+        return {
+            steps: localStorage.getItem(STORAGE_STEPS_KEY) || "30",
+            guidance: localStorage.getItem(STORAGE_GUIDANCE_KEY) || "7.5"
+        };
     }
 
-    function setApiKey(key) {
-        localStorage.setItem(STORAGE_KEY, key);
+    function saveLocalSettings(steps, guidance) {
+        localStorage.setItem(STORAGE_STEPS_KEY, steps);
+        localStorage.setItem(STORAGE_GUIDANCE_KEY, guidance);
     }
 
-    function removeApiKey() {
-        localStorage.removeItem(STORAGE_KEY);
+    function resetLocalSettings() {
+        localStorage.removeItem(STORAGE_STEPS_KEY);
+        localStorage.removeItem(STORAGE_GUIDANCE_KEY);
     }
 
 
@@ -90,7 +96,7 @@
         const styles = {
             success: { icon: "✅", bg: "bg-emerald-900", text: "text-emerald-100" },
             error:   { icon: "❌", bg: "bg-red-900",     text: "text-red-100"     },
-            info:    { icon: "ℹ️", bg: "bg-gray-900",    text: "text-gray-100"    },
+            info:    { icon: "ℹ️", bg: "bg-gray-800",    text: "text-gray-100"    },
             warning: { icon: "⚠️", bg: "bg-amber-900",   text: "text-amber-100"   },
         };
         const s = styles[type] || styles.info;
@@ -116,8 +122,9 @@
     function openSettings() {
         const modal = $("#settings-modal");
         modal.classList.remove("hidden");
-        $("#api-key-input").value = getApiKey();
-        setTimeout(() => $("#api-key-input").focus(), 100);
+        const settings = getLocalSettings();
+        $("#inference-steps").value = settings.steps;
+        $("#guidance-scale").value = settings.guidance;
     }
 
     function closeSettings() {
@@ -125,22 +132,18 @@
     }
 
     function saveSettings() {
-        const key = $("#api-key-input").value.trim();
-        if (!key) {
-            showToast("Please enter a valid API key.", "warning");
-            return;
-        }
-        setApiKey(key);
+        const steps = $("#inference-steps").value;
+        const guidance = $("#guidance-scale").value;
+        saveLocalSettings(steps, guidance);
         closeSettings();
-        updateApiBanner();
-        showToast("API key saved!", "success");
+        showToast("Model settings saved!", "success");
     }
 
-    function clearKeyFromSettings() {
-        removeApiKey();
-        $("#api-key-input").value = "";
-        updateApiBanner();
-        showToast("API key cleared.", "info");
+    function resetSettings() {
+        resetLocalSettings();
+        $("#inference-steps").value = "30";
+        $("#guidance-scale").value = "7.5";
+        showToast("Settings reset to defaults.", "info");
     }
 
 
@@ -154,20 +157,6 @@
 
 
     // ═══════════════════════════════════════════
-    //  API Key Banner
-    // ═══════════════════════════════════════════
-
-    function updateApiBanner() {
-        const banner = $("#api-banner");
-        if (getApiKey()) {
-            banner.classList.add("hidden");
-        } else {
-            banner.classList.remove("hidden");
-        }
-    }
-
-
-    // ═══════════════════════════════════════════
     //  Navigation (SPA view switching)
     // ═══════════════════════════════════════════
 
@@ -176,11 +165,11 @@
 
         $$(".nav-btn").forEach((btn) => {
             if (btn.dataset.view === view) {
-                btn.classList.add("bg-white", "text-gray-900", "shadow-sm");
-                btn.classList.remove("text-gray-500", "hover:text-gray-700");
+                btn.classList.add("bg-gray-700", "text-white", "shadow-sm");
+                btn.classList.remove("text-gray-400", "hover:text-gray-200");
             } else {
-                btn.classList.remove("bg-white", "text-gray-900", "shadow-sm");
-                btn.classList.add("text-gray-500", "hover:text-gray-700");
+                btn.classList.remove("bg-gray-700", "text-white", "shadow-sm");
+                btn.classList.add("text-gray-400", "hover:text-gray-200");
             }
         });
 
@@ -247,13 +236,6 @@
     // ═══════════════════════════════════════════
 
     async function processAllFiles() {
-        const apiKey = getApiKey();
-        if (!apiKey) {
-            showToast("Please set your API key first.", "warning");
-            openSettings();
-            return;
-        }
-
         const pending = state.files.filter((f) => f.status === "pending" || f.status === "error");
         if (!pending.length) {
             showToast("No files to process.", "info");
@@ -269,7 +251,7 @@
         const workers = [];
 
         for (let i = 0; i < Math.min(concurrency, queue.length); i++) {
-            workers.push(processWorker(queue, apiKey));
+            workers.push(processWorker(queue));
         }
         await Promise.all(workers);
 
@@ -285,14 +267,14 @@
         }
     }
 
-    async function processWorker(queue, apiKey) {
+    async function processWorker(queue) {
         while (queue.length > 0) {
             const entry = queue.shift();
-            await processFile(entry, apiKey);
+            await processFile(entry);
         }
     }
 
-    async function processFile(entry, apiKey) {
+    async function processFile(entry) {
         entry.status = "processing";
         entry.error = null;
         renderFileCard(entry);
@@ -303,7 +285,6 @@
         try {
             const res = await fetch("/api/dicut", {
                 method: "POST",
-                headers: { "X-Api-Key": apiKey },
                 body: formData,
             });
 
@@ -388,16 +369,16 @@
 
     function createFileCardHtml(entry) {
         const statusBadge = {
-            pending:    '<span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">Pending</span>',
-            processing: '<span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">Processing</span>',
-            done:       '<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">Done</span>',
-            error:      '<span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-medium">Error</span>',
+            pending:    '<span class="text-xs px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 font-medium border border-gray-700">Pending</span>',
+            processing: '<span class="text-xs px-2 py-0.5 rounded-full bg-blue-900/40 text-blue-400 font-medium border border-blue-900/50">Processing</span>',
+            done:       '<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 font-medium border border-emerald-900/50">Done</span>',
+            error:      '<span class="text-xs px-2 py-0.5 rounded-full bg-red-900/40 text-red-400 font-medium border border-red-900/50">Error</span>',
         }[entry.status];
 
         let resultContent;
         if (entry.status === "pending") {
             resultContent = `
-                <div class="flex items-center justify-center h-48 text-gray-400 text-sm">
+                <div class="flex items-center justify-center h-48 text-gray-500 text-sm">
                     Ready to process
                 </div>`;
         } else if (entry.status === "processing") {
@@ -416,7 +397,7 @@
                 </div>`;
         } else {
             resultContent = `
-                <div class="flex flex-col items-center justify-center h-48 text-red-500 text-sm text-center px-4">
+                <div class="flex flex-col items-center justify-center h-48 text-red-400 text-sm text-center px-4">
                     <span class="text-lg mb-1">❌</span>
                     <span class="line-clamp-3">${escapeHtml(entry.error || "Unknown error")}</span>
                 </div>`;
@@ -424,41 +405,41 @@
 
         // Action buttons (visible only when done)
         const actions = entry.status === "done" ? `
-            <div class="flex items-center gap-2 px-4 py-3 border-t border-gray-100">
+            <div class="flex items-center gap-2 px-4 py-3 border-t border-gray-800">
                 <button data-action="download" data-file-id="${entry.id}"
-                    class="flex-1 text-sm px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors font-medium">
+                    class="flex-1 text-sm px-3 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors font-medium">
                     ⬇️ Download
                 </button>
                 <button data-action="send-addbg" data-file-id="${entry.id}"
-                    class="flex-1 text-sm px-3 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition-colors font-medium">
+                    class="flex-1 text-sm px-3 py-2 bg-blue-900/30 hover:bg-blue-900/50 text-blue-400 rounded-lg transition-colors font-medium">
                     🪄 Send to Add BG
                 </button>
             </div>` : "";
 
         return `
-            <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden anim-fade-in" data-file-id="${entry.id}">
+            <div class="bg-gray-900 rounded-xl border border-gray-800 shadow-sm overflow-hidden anim-fade-in" data-file-id="${entry.id}">
                 <!-- Card Header -->
-                <div class="flex items-center justify-between px-4 py-2.5 border-b border-gray-100">
+                <div class="flex items-center justify-between px-4 py-2.5 border-b border-gray-800">
                     <div class="flex items-center gap-2 min-w-0">
-                        <span class="text-sm font-medium text-gray-700 truncate max-w-[200px]">${escapeHtml(entry.name)}</span>
-                        <span class="text-xs text-gray-400 shrink-0">${formatFileSize(entry.size)}</span>
+                        <span class="text-sm font-medium text-gray-300 truncate max-w-[200px]">${escapeHtml(entry.name)}</span>
+                        <span class="text-xs text-gray-500 shrink-0">${formatFileSize(entry.size)}</span>
                     </div>
                     <div class="flex items-center gap-2">
                         ${statusBadge}
                         <button data-action="remove" data-file-id="${entry.id}"
-                            class="w-7 h-7 rounded-md text-gray-400 hover:text-red-500 hover:bg-red-50 flex items-center justify-center transition-colors text-lg leading-none"
+                            class="w-7 h-7 rounded-md text-gray-500 hover:text-red-400 hover:bg-red-900/30 flex items-center justify-center transition-colors text-lg leading-none"
                             title="Remove">×</button>
                     </div>
                 </div>
                 <!-- Image Pair -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-px bg-gray-100">
-                    <div class="bg-white p-3">
-                        <p class="text-xs text-gray-500 font-medium mb-2">Original</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-px bg-gray-800">
+                    <div class="bg-gray-900 p-3">
+                        <p class="text-xs text-gray-400 font-medium mb-2">Original</p>
                         <img src="${entry.originalUrl}" alt="Original"
-                             class="w-full h-48 object-contain rounded-lg bg-gray-50" loading="lazy">
+                             class="w-full h-48 object-contain rounded-lg bg-gray-800" loading="lazy">
                     </div>
-                    <div class="bg-white p-3">
-                        <p class="text-xs text-gray-500 font-medium mb-2">Result</p>
+                    <div class="bg-gray-900 p-3">
+                        <p class="text-xs text-gray-400 font-medium mb-2">Result</p>
                         ${resultContent}
                     </div>
                 </div>
@@ -565,14 +546,14 @@
             // Empty state — show upload zone
             area.innerHTML = `
                 <div id="addbg-dropzone"
-                    class="border-2 border-dashed border-gray-300 rounded-2xl bg-white p-8 sm:p-10 text-center
-                           cursor-pointer hover:border-blue-400 hover:bg-blue-50/30 transition-all duration-200 group max-w-lg mx-auto">
+                    class="border-2 border-dashed border-gray-700 rounded-2xl bg-gray-900 p-8 sm:p-10 text-center
+                           cursor-pointer hover:border-blue-500 hover:bg-gray-800 transition-all duration-200 group max-w-lg mx-auto">
                     <input type="file" id="addbg-file-input" class="hidden" multiple accept="image/png,image/webp">
-                    <svg class="mx-auto h-8 w-8 text-gray-400 group-hover:text-blue-500 transition-colors mb-3" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                    <svg class="mx-auto h-8 w-8 text-gray-500 group-hover:text-blue-500 transition-colors mb-3" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
                     </svg>
-                    <p class="text-gray-600 font-medium text-sm">Upload transparent-background images</p>
-                    <p class="text-xs text-gray-400 mt-1">PNG or WEBP · Or use <strong>Dicut</strong> first to remove backgrounds</p>
+                    <p class="text-gray-300 font-medium text-sm">Upload transparent-background images</p>
+                    <p class="text-xs text-gray-500 mt-1">PNG or WEBP · Or use <strong>Dicut</strong> first to remove backgrounds</p>
                 </div>`;
 
             attachAddBgDropzoneHandlers();
@@ -582,14 +563,14 @@
         // Thumbnail gallery + optional upload button
         const thumbsHtml = state.processedImages.map((img) => {
             const isSelected = img.id === state.selectedImageId;
-            const ringClass = isSelected ? "ring-2 ring-blue-500 ring-offset-2" : "ring-1 ring-gray-200 hover:ring-blue-300";
+            const ringClass = isSelected ? "ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-900" : "ring-1 ring-gray-700 hover:ring-blue-400";
 
             // Status indicator dot
             const statusDot = {
-                pending:    '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-gray-400 border border-white"></span>',
-                generating: '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-blue-500 border border-white anim-spin"></span>',
-                done:       '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-white"></span>',
-                error:      '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-red-500 border border-white"></span>',
+                pending:    '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-gray-500 border border-gray-900"></span>',
+                generating: '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-blue-500 border border-gray-900 anim-spin"></span>',
+                done:       '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-emerald-500 border border-gray-900"></span>',
+                error:      '<span class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-red-500 border border-gray-900"></span>',
             }[img.genStatus];
 
             return `
@@ -603,27 +584,27 @@
                     ${statusDot}
                     <!-- Remove button -->
                     <span data-action="remove-gallery" data-img-id="${img.id}"
-                        class="absolute top-0 left-0 w-5 h-5 bg-black/50 text-white text-xs flex items-center justify-center rounded-br-md
+                        class="absolute top-0 left-0 w-5 h-5 bg-black/60 text-white text-xs flex items-center justify-center rounded-br-md
                                opacity-0 group-hover/thumb:opacity-100 transition-opacity cursor-pointer hover:bg-red-600">×</span>
                 </button>`;
         }).join("");
 
         area.innerHTML = `
-            <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden anim-fade-in">
-                <div class="flex items-center justify-between px-4 py-2.5 border-b border-gray-100">
+            <div class="bg-gray-900 rounded-xl border border-gray-800 shadow-sm overflow-hidden anim-fade-in">
+                <div class="flex items-center justify-between px-4 py-2.5 border-b border-gray-800">
                     <div class="flex items-center gap-2">
-                        <span class="text-sm font-medium text-gray-700">Image Gallery</span>
-                        <span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">
+                        <span class="text-sm font-medium text-gray-300">Image Gallery</span>
+                        <span class="text-xs px-2 py-0.5 rounded-full bg-blue-900/30 text-blue-400 font-medium">
                             ${state.processedImages.length} image${state.processedImages.length !== 1 ? "s" : ""}
                         </span>
                     </div>
                     <div class="flex items-center gap-2">
                         <button id="btn-add-more-images"
-                            class="text-xs font-medium text-blue-600 hover:text-blue-700 transition-colors">
+                            class="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors">
                             + Add more
                         </button>
                         <button id="btn-clear-gallery"
-                            class="text-xs font-medium text-gray-500 hover:text-red-600 transition-colors">
+                            class="text-xs font-medium text-gray-500 hover:text-red-400 transition-colors">
                             Clear all
                         </button>
                     </div>
@@ -687,10 +668,10 @@
         }
 
         const genBadge = {
-            pending:    '<span class="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-medium">Pending</span>',
-            generating: '<span class="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">Generating…</span>',
-            done:       '<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">Done</span>',
-            error:      '<span class="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-medium">Error</span>',
+            pending:    '<span class="text-xs px-2 py-0.5 rounded-full bg-gray-800 text-gray-400 font-medium">Pending</span>',
+            generating: '<span class="text-xs px-2 py-0.5 rounded-full bg-blue-900/40 text-blue-400 font-medium">Generating…</span>',
+            done:       '<span class="text-xs px-2 py-0.5 rounded-full bg-emerald-900/40 text-emerald-400 font-medium">Done</span>',
+            error:      '<span class="text-xs px-2 py-0.5 rounded-full bg-red-900/40 text-red-400 font-medium">Error</span>',
         }[img.genStatus];
 
         // Build result column
@@ -698,27 +679,27 @@
         if (img.genStatus === "done" && img.resultBase64) {
             resultCol = `
                 <div>
-                    <p class="text-xs text-gray-500 font-medium mb-2">Generated</p>
-                    <div class="rounded-lg overflow-hidden border border-gray-200">
+                    <p class="text-xs text-gray-400 font-medium mb-2">Generated</p>
+                    <div class="rounded-lg overflow-hidden border border-gray-700 bg-gray-800">
                         <img src="data:image/png;base64,${img.resultBase64}" alt="Generated"
-                             class="w-full h-48 object-contain bg-gray-50" loading="lazy">
+                             class="w-full h-48 object-contain" loading="lazy">
                     </div>
                     <div class="flex gap-2 mt-2">
                         <button data-action="download-generated" data-img-id="${img.id}"
-                            class="flex-1 text-xs px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors font-medium">
+                            class="flex-1 text-xs px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors font-medium">
                             ⬇️ Download
                         </button>
                         <button data-action="regenerate-single" data-img-id="${img.id}"
-                            class="flex-1 text-xs px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors font-medium">
-                            🔄 Regenerate
+                            class="flex-1 text-xs px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors font-medium">
+                            🔄 Reject & Regenerate
                         </button>
                     </div>
                 </div>`;
         } else if (img.genStatus === "generating") {
             resultCol = `
                 <div>
-                    <p class="text-xs text-gray-500 font-medium mb-2">Generated</p>
-                    <div class="flex items-center justify-center h-48 bg-gray-50 rounded-lg border border-gray-200">
+                    <p class="text-xs text-gray-400 font-medium mb-2">Generated</p>
+                    <div class="flex items-center justify-center h-48 bg-gray-800 rounded-lg border border-gray-700">
                         <svg class="w-8 h-8 text-blue-500 anim-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <circle cx="12" cy="12" r="10" stroke-opacity="0.2"/>
                             <path d="M12 2a10 10 0 0 1 10 10" stroke-linecap="round"/>
@@ -728,8 +709,8 @@
         } else if (img.genStatus === "error") {
             resultCol = `
                 <div>
-                    <p class="text-xs text-gray-500 font-medium mb-2">Generated</p>
-                    <div class="flex flex-col items-center justify-center h-48 bg-red-50 rounded-lg border border-red-200 text-red-600 text-sm text-center px-4">
+                    <p class="text-xs text-gray-400 font-medium mb-2">Generated</p>
+                    <div class="flex flex-col items-center justify-center h-48 bg-red-900/20 rounded-lg border border-red-900/50 text-red-400 text-sm text-center px-4">
                         <span class="text-lg mb-1">❌</span>
                         <span class="line-clamp-3">${escapeHtml(img.genError || "Generation failed")}</span>
                     </div>
@@ -737,14 +718,14 @@
         }
 
         detailArea.innerHTML = `
-            <div class="px-3 pb-3 pt-1 border-t border-gray-100 anim-fade-in">
+            <div class="px-3 pb-3 pt-1 border-t border-gray-800 anim-fade-in">
                 <div class="flex items-center gap-2 mb-2 mt-2">
-                    <span class="text-xs font-medium text-gray-700 truncate">${escapeHtml(img.name)}</span>
+                    <span class="text-xs font-medium text-gray-300 truncate">${escapeHtml(img.name)}</span>
                     ${genBadge}
                 </div>
                 <div class="grid grid-cols-1 ${resultCol ? "sm:grid-cols-2" : ""} gap-3">
                     <div>
-                        <p class="text-xs text-gray-500 font-medium mb-2">Input (transparent)</p>
+                        <p class="text-xs text-gray-400 font-medium mb-2">Input (transparent)</p>
                         <div class="checkerboard rounded-lg overflow-hidden">
                             <img src="${img.url}" alt="Input"
                                  class="w-full h-48 object-contain" loading="lazy">
@@ -851,13 +832,6 @@
      * Uses the current text from the prompt textarea.
      */
     async function generateAllBackgrounds() {
-        const apiKey = getApiKey();
-        if (!apiKey) {
-            showToast("Please set your API key first.", "warning");
-            openSettings();
-            return;
-        }
-
         if (state.processedImages.length === 0) {
             showToast("No images in the gallery.", "warning");
             return;
@@ -885,7 +859,9 @@
         updateGenerateAllButton();
         updateBatchProgress();
 
-        // Process sequentially (Photoroom API — one at a time for reliability)
+        const { steps, guidance } = getLocalSettings();
+
+        // Process sequentially (SDXL takes VRAM, run one by one)
         for (const img of toGenerate) {
             img.genStatus = "generating";
             img.genError = null;
@@ -894,7 +870,7 @@
             state.selectedImageId = img.id;
             renderAddBgGallery();
 
-            await generateSingleBackground(img, prompt, apiKey);
+            await generateSingleBackground(img, prompt, steps, guidance);
 
             state.batchProgress.current++;
             updateBatchProgress();
@@ -917,15 +893,16 @@
     /**
      * Generate background for a single image entry.
      */
-    async function generateSingleBackground(img, prompt, apiKey) {
+    async function generateSingleBackground(img, prompt, steps, guidance) {
         const formData = new FormData();
         formData.append("file", img.blob, img.name || "input.png");
         formData.append("prompt", prompt);
+        formData.append("inference_steps", steps);
+        formData.append("guidance_scale", guidance);
 
         try {
             const res = await fetch("/api/add-bg", {
                 method: "POST",
-                headers: { "X-Api-Key": apiKey },
                 body: formData,
             });
 
@@ -948,13 +925,6 @@
      * Regenerate background for a single image (called from the detail view).
      */
     async function regenerateSingle(imgId) {
-        const apiKey = getApiKey();
-        if (!apiKey) {
-            showToast("Please set your API key first.", "warning");
-            openSettings();
-            return;
-        }
-
         const img = state.processedImages.find((p) => p.id === imgId);
         if (!img) return;
 
@@ -965,18 +935,21 @@
             return;
         }
 
+        const { steps, guidance } = getLocalSettings();
+
         img.genStatus = "generating";
         img.resultBase64 = null;
         img.genError = null;
         state.selectedImageId = imgId;
         renderAddBgGallery();
 
-        await generateSingleBackground(img, prompt, apiKey);
+        await generateSingleBackground(img, prompt, steps, guidance);
 
         renderAddBgGallery();
 
         if (img.genStatus === "done") {
             showToast("Background regenerated!", "success");
+            renderAddBgResults();
         } else {
             showToast(img.genError || "Regeneration failed.", "error");
         }
@@ -1046,24 +1019,24 @@
         }
 
         const cardsHtml = doneImages.map((img) => `
-            <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden anim-fade-in">
-                <div class="grid grid-cols-2 gap-px bg-gray-100">
-                    <div class="bg-white p-2">
+            <div class="bg-gray-900 rounded-xl border border-gray-800 shadow-sm overflow-hidden anim-fade-in">
+                <div class="grid grid-cols-2 gap-px bg-gray-800">
+                    <div class="bg-gray-900 p-2">
                         <div class="checkerboard rounded-lg overflow-hidden">
                             <img src="${img.url}" alt="Input" class="w-full h-36 object-contain" loading="lazy">
                         </div>
                     </div>
-                    <div class="bg-white p-2">
-                        <div class="rounded-lg overflow-hidden border border-gray-100">
+                    <div class="bg-gray-900 p-2">
+                        <div class="rounded-lg overflow-hidden border border-gray-800">
                             <img src="data:image/png;base64,${img.resultBase64}" alt="Generated"
-                                 class="w-full h-36 object-contain bg-gray-50" loading="lazy">
+                                 class="w-full h-36 object-contain bg-gray-800" loading="lazy">
                         </div>
                     </div>
                 </div>
-                <div class="flex items-center gap-2 px-3 py-2 border-t border-gray-100">
-                    <span class="text-xs text-gray-500 truncate flex-1">${escapeHtml(img.name)}</span>
+                <div class="flex items-center gap-2 px-3 py-2 border-t border-gray-800">
+                    <span class="text-xs text-gray-400 truncate flex-1">${escapeHtml(img.name)}</span>
                     <button data-action="download-result-card" data-img-id="${img.id}"
-                        class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md transition-colors font-medium">
+                        class="text-xs px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-md transition-colors font-medium">
                         ⬇️
                     </button>
                 </div>
@@ -1072,9 +1045,9 @@
         area.innerHTML = `
             <div class="anim-slide-up">
                 <div class="flex items-center gap-3 mb-4">
-                    <div class="flex-1 h-px bg-gray-200"></div>
-                    <span class="text-sm font-semibold text-gray-900">✨ All Results (${doneImages.length})</span>
-                    <div class="flex-1 h-px bg-gray-200"></div>
+                    <div class="flex-1 h-px bg-gray-800"></div>
+                    <span class="text-sm font-semibold text-gray-200">✨ All Results (${doneImages.length})</span>
+                    <div class="flex-1 h-px bg-gray-800"></div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     ${cardsHtml}
@@ -1138,9 +1111,6 @@
     // ═══════════════════════════════════════════
 
     function init() {
-        // ── API key banner ──
-        updateApiBanner();
-
         // ── Navigation ──
         $$(".nav-btn").forEach((btn) => {
             btn.addEventListener("click", () => switchView(btn.dataset.view));
@@ -1149,15 +1119,11 @@
         // ── Settings modal ──
         $("#btn-settings").addEventListener("click", openSettings);
         $("#btn-close-settings").addEventListener("click", closeSettings);
-        $("#btn-save-key").addEventListener("click", saveSettings);
-        $("#btn-clear-key").addEventListener("click", clearKeyFromSettings);
+        $("#btn-save-settings").addEventListener("click", saveSettings);
+        $("#btn-reset-settings").addEventListener("click", resetSettings);
 
         $("#settings-modal").addEventListener("click", (e) => {
             if (e.target === e.currentTarget) closeSettings();
-        });
-
-        $("#api-key-input").addEventListener("keydown", (e) => {
-            if (e.key === "Enter") saveSettings();
         });
 
         // ── Help popover ──
@@ -1284,8 +1250,5 @@
 
     // ── Boot ──
     document.addEventListener("DOMContentLoaded", init);
-
-    // Expose openSettings globally for the API banner button
-    window.__app = { openSettings };
 
 })();
